@@ -75,3 +75,5 @@ IDL_*.loc
 *.exe
 *.dll
 
+# Release files: published by .github/workflows/release.yml
+!/download/*.zip
