@@ -6,11 +6,22 @@
 # express that in a .def file; llvm-dlltool can ("AIL_startup@0 == _AIL_startup@0").
 # It is run at configure time with execute_process (no shell, so paths with '&' are fine).
 
+# DLLTOOL in local-paths.cfg (repo root, gitignored) says where it is on this PC.
+set(local_dlltool_dir "")
+set(local_paths_file "${RENEGADE_CODE}/../local-paths.cfg")
+if(EXISTS "${local_paths_file}")
+	file(STRINGS "${local_paths_file}" local_dlltool REGEX "^DLLTOOL=.")
+	if(local_dlltool)
+		string(REGEX REPLACE "^DLLTOOL=" "" local_dlltool "${local_dlltool}")
+		file(TO_CMAKE_PATH "${local_dlltool}" local_dlltool)
+		get_filename_component(local_dlltool_dir "${local_dlltool}" DIRECTORY)
+	endif()
+endif()
 find_program(RENEGADE_DLLTOOL llvm-dlltool
-	HINTS "<REALRTCW_DIR>/sof2-vr-proxy/llvm-mingw-20261006-msvcrt-i686/bin"
+	HINTS "${local_dlltool_dir}"
 	DOC "llvm-dlltool (from any LLVM / llvm-mingw install)")
 if(NOT RENEGADE_DLLTOOL)
-	message(FATAL_ERROR "llvm-dlltool not found: install LLVM or set RENEGADE_DLLTOOL to its path.")
+	message(FATAL_ERROR "llvm-dlltool not found: install LLVM, or set DLLTOOL in local-paths.cfg or RENEGADE_DLLTOOL to its path.")
 endif()
 
 set(RENEGADE_IMPORTLIB_DIR ${CMAKE_BINARY_DIR}/importlibs)

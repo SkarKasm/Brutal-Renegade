@@ -5,12 +5,12 @@ This is an independent x86 C++17 tool. It is not registered in the game CMake/DS
 ## Reproduce from the repository root (PowerShell)
 
 ```powershell
-python Code/Tools/VoxelGore/prepare.py --data '<RENEGADE_DIR>/Renegade/Data'
+python Code/Tools/VoxelGore/prepare.py --data '<your Renegade install>/Data'
 & './Code/Tools/VoxelGore/build/build_and_run.cmd'
 if ($LASTEXITCODE -ne 0) { throw 'offline proof failed' }
 ```
 
-Python standard library and an x86 MSVC C++17 toolchain are sufficient. The default vcvars path is `<VISUAL_STUDIO>/VC/Auxiliary/Build/vcvarsall.bat`; pass `--vcvars '<your vcvarsall.bat>'` to prepare.py on another machine. Preparation does not execute the build. The build script compiles only the harness, original core tests and original software viewer. It also creates PNGs with the handoff's dependency-free converter and runs verify.py. No game/SDK libraries are linked.
+Python standard library and an x86 MSVC C++17 toolchain are sufficient. The vcvars path comes from `VCVARSALL` in `local-paths.cfg` (copy `local-paths.example.cfg` at the repo root); `--vcvars '<your vcvarsall.bat>'` overrides it. Preparation does not execute the build. The build script compiles only the harness, original core tests and original software viewer. It also creates PNGs with the handoff's dependency-free converter and runs verify.py. No game/SDK libraries are linked.
 
 The automated fixture is `c_nod_mg_l0.w3d`. `--model` can select another single-LOD file skin for exploration, but the shot targets and verification counts deliberately describe this fixture; other skeletons/models need reviewed fixture changes. Data lookup prefers the named loose asset, then always3/always2/always.dat by filename in the MIX1 directory. It does not emulate the full game filesystem, TT VFS, map archive precedence or aggregate definitions.
 

@@ -68,4 +68,6 @@ If you would like to support Brutal Renegade, [buy me a coffee](https://buymeaco
 
 Based on Electronic Arts' released Command & Conquer: Renegade source. Preserve the GPL v3 licence and additional terms in [LICENSE.md](LICENSE.md). Original source information remains in [README-UPSTREAM.md](README-UPSTREAM.md).
 
+The gore skeleton is "Lowpoly Skeleton by 606tom" ([RenderHub](https://www.renderhub.com/606tom/lowpoly-skeleton), Extended Use License), converted to bone volumes that are built into release executables; the converted data is not part of this repository, and builds without it use simple rod bones.
+
 Public release blood sprites and decals are procedural. Original game archives and private SoF2 assets are supplied by their respective owners' installations.

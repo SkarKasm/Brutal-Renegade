@@ -27,14 +27,15 @@ cmake --build <build>
 ```
 
 Output is `<build>/bin`: `Renegade.exe`, `scripts.dll`, `BandTest.dll` and their PDBs.
-On this machine, `RenegadeVR Tools\build_game.cmd` does both steps.
+`build-install.ps1` at the repo root pulls, does both steps, and installs into the test copy
+(folders come from `local-paths.cfg`; copy `local-paths.example.cfg`).
 
 **Use Ninja, not the Visual Studio generator.** The checkout path contains `&`
 ("Command & Conquer"), and generated Visual Studio custom-build steps break on it.
 
 **Needs:** MSVC x86 tools, a Windows 10/11 SDK, and `llvm-dlltool` from any LLVM or
-llvm-mingw install, to make the Miles/Bink import libraries. Set `RENEGADE_DLLTOOL` if it
-isn't found.
+llvm-mingw install, to make the Miles/Bink import libraries. Set `DLLTOOL` in `local-paths.cfg`
+(or `RENEGADE_DLLTOOL`) if it isn't found.
 
 ## How it stays VC6-compatible
 

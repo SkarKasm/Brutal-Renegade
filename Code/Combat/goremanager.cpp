@@ -266,14 +266,16 @@ static void Move_Voxel_Piece(RenderObjClass *obj,const Matrix3D &tm)
 */
 struct GoreTimedStruct
 {
-	RenderObjClass *	Emitter;			// NULL for a pool
+	RenderObjClass *	Emitter;			// NULL for a pool or a landing drop
 	float					StopTime;
 	float					RemoveTime;
-	Vector3				Position;		// pools
+	Vector3				Position;		// pools, landing drops
 	float					Size;
+	const char *		Decal;			// a drop landing: this splat at Position/Normal; NULL for a pool
+	Vector3				Normal;
 };
 
-#define MAX_GORE_TIMED		96
+#define MAX_GORE_TIMED		192
 static GoreTimedStruct	_Timed[MAX_GORE_TIMED];
 static int					_TimedCount = 0;
 static float				_Time = 0.0f;
@@ -446,40 +448,169 @@ static void Add_Timed(RenderObjClass * emitter, float stop_after, float remove_a
 	t.RemoveTime = _Time + remove_after;
 	t.Position = pos;
 	t.Size = size;
+	t.Decal = NULL;
+	t.Normal.Set(0.0f, 0.0f, 1.0f);
 }
 
 /*
-** A blood emitter built in code (W3D emitters normally come from .w3d files).
-** velocity is in the emitter's own frame.
+** A splat that appears when the blood flying there lands.
 */
-static ParticleEmitterClass * Create_Blood_Emitter(	float rate, int burst, const Vector3 & velocity, float velocity_random,
-																	float particle_size, float particle_life, const char * texture_name )
+static void Add_Landing_Splat(const Vector3 & point, const Vector3 & normal, const char * texture, float size, float delay)
 {
-	TextureClass * tex = WW3DAssetManager::Get_Instance()->Get_Texture(texture_name);
+	if (_TimedCount >= MAX_GORE_TIMED) {
+		return;
+	}
+	GoreTimedStruct & t = _Timed[_TimedCount++];
+	t.Emitter = NULL;
+	t.StopTime = t.RemoveTime = _Time + delay;
+	t.Position = point;
+	t.Size = size;
+	t.Decal = texture;
+	t.Normal = normal;
+}
+
+/*
+** Blood particle textures, drawn in code (white: the emitter colour gives the blood its red).
+** 0: a wet droplet with a highlight, 1: a soft, broken mist.
+*/
+static TextureClass * _BloodParticleTex[2] = { NULL, NULL };
+
+// Smooth noise in 0..1 over a lattice of 'cell' pixels (hashed corners, bilinear).
+static float Blood_Noise(int x, int y, int cell)
+{
+	int cx = x / cell, cy = y / cell;
+	float fx = (float)(x % cell) / cell, fy = (float)(y % cell) / cell;
+	fx = fx * fx * (3.0f - 2.0f * fx);
+	fy = fy * fy * (3.0f - 2.0f * fy);
+	float c[4];
+	for (int k = 0; k < 4; k++) {
+		unsigned int h = (unsigned int)(cx + (k & 1)) * 374761393u + (unsigned int)(cy + (k >> 1)) * 668265263u + (unsigned int)cell * 2246822519u;
+		h = (h ^ (h >> 13)) * 1274126177u;
+		c[k] = (float)((h ^ (h >> 16)) & 0xffff) / 65535.0f;
+	}
+	float top = c[0] + (c[1] - c[0]) * fx, bottom = c[2] + (c[3] - c[2]) * fx;
+	return top + (bottom - top) * fy;
+}
+
+static TextureClass * Blood_Particle_Texture(int kind)
+{
+	TextureClass *& texture = _BloodParticleTex[kind ? 1 : 0];
+	if (texture != NULL) {
+		return texture;
+	}
+	const int size = kind ? 64 : 32;
+	SurfaceClass * surface = new SurfaceClass(size, size, WW3D_FORMAT_A8R8G8B8);
+	if (surface->Peek_D3D_Surface() == NULL) {
+		surface->Release_Ref();
+		return NULL;
+	}
+	int pitch = 0;
+	unsigned char * pixels = (unsigned char *)surface->Lock(&pitch);
+	if (pixels == NULL) {
+		surface->Release_Ref();
+		return NULL;
+	}
+	for (int y = 0; y < size; y++) {
+		unsigned int * row = (unsigned int *)(pixels + y * pitch);
+		for (int x = 0; x < size; x++) {
+			float u = ((x + 0.5f) / size - 0.5f) * 2.0f;
+			float v = ((y + 0.5f) / size - 0.5f) * 2.0f;
+			float r = sqrtf(u * u + v * v);
+			float alpha, shade;
+			if (kind == 0) {
+				// a round drop with a crisp edge, darker rim and a small wet highlight
+				alpha = WWMath::Clamp((0.92f - r) / 0.16f, 0.0f, 1.0f);
+				shade = 0.78f + 0.22f * (1.0f - r);
+				float hx = u + 0.32f, hy = v + 0.34f;
+				float spec = WWMath::Clamp(1.0f - sqrtf(hx * hx + hy * hy) / 0.22f, 0.0f, 1.0f);
+				shade = WWMath::Clamp(shade + 0.9f * spec * spec, 0.0f, 1.0f);
+			} else {
+				// a soft cloud broken up by value noise (two octaves), so it reads as fine spray
+				float n = 0.65f * Blood_Noise(x, y, 8) + 0.35f * Blood_Noise(x, y, 4);
+				float body = WWMath::Clamp((0.95f - r) / 0.6f, 0.0f, 1.0f);
+				alpha = body * body * WWMath::Clamp((n - 0.25f) * 1.8f, 0.0f, 1.0f);
+				shade = 0.8f + 0.2f * n;
+			}
+			unsigned int A = (unsigned int)(alpha * 255.0f + 0.5f);
+			unsigned int C = (unsigned int)(shade * 255.0f + 0.5f);
+			row[x] = (A << 24) | (C << 16) | (C << 8) | C;
+		}
+	}
+	surface->Unlock();
+	texture = new TextureClass(surface, TextureClass::MIP_LEVELS_1);
+	surface->Release_Ref();
+	if (texture->Peek_DX8_Texture() == NULL) {
+		texture->Release_Ref();
+		texture = NULL;
+		return NULL;
+	}
+	texture->Set_U_Addr_Mode(TextureClass::TEXTURE_ADDRESS_CLAMP);
+	texture->Set_V_Addr_Mode(TextureClass::TEXTURE_ADDRESS_CLAMP);
+	return texture;
+}
+
+static void Release_Blood_Particle_Textures(void)
+{
+	for (int i = 0; i < 2; i++) {
+		if (_BloodParticleTex[i] != NULL) {
+			_BloodParticleTex[i]->Release_Ref();
+			_BloodParticleTex[i] = NULL;
+		}
+	}
+}
+
+// The blood colour: the deep crimson of the pools (g_pool*.tga) as it reads in game.
+static const Vector3 BLOOD_RED(0.36f, 0.012f, 0.010f);
+static const Vector3 BLOOD_DARK(0.20f, 0.006f, 0.005f);
+
+/*
+** One kind of blood particle in flight. Keyframe times are seconds of the particle's life.
+*/
+struct BloodParticleStruct
+{
+	float		Rate;				// particles per second while it runs
+	int		Burst;			// particles per emission
+	Vector3	Velocity;		// in the emitter frame: +X is along the spurt
+	float		VelocityRandom;
+	float		Spread;			// start position scatter (m)
+	float		Size, SizeEnd;
+	float		Opacity, OpacityEnd;
+	float		Life;
+	float		Gravity;
+	int		Texture;			// 0 droplet, 1 mist
+};
+
+static ParticleEmitterClass * Make_Blood_Emitter(const BloodParticleStruct & p)
+{
+	TextureClass * tex = Blood_Particle_Texture(p.Texture);
 	if (tex == NULL) {
 		return NULL;
 	}
+	float times[2] = { p.Life * 0.6f, p.Life };
 
 	ParticlePropertyStruct<Vector3> color;
-	color.Start.Set(0.45f, 0.02f, 0.01f);
-	color.Rand.Set(0.12f, 0.0f, 0.0f);
-	color.NumKeyFrames = 0;
-	color.KeyTimes = NULL;
-	color.Values = NULL;
+	Vector3 colors[2] = { BLOOD_RED * 0.85f + BLOOD_DARK * 0.15f, BLOOD_DARK };
+	color.Start = BLOOD_RED;
+	color.Rand.Set(0.05f, 0.002f, 0.002f);
+	color.NumKeyFrames = 2;
+	color.KeyTimes = times;
+	color.Values = colors;
 
 	ParticlePropertyStruct<float> opacity;
-	opacity.Start = 0.9f;
-	opacity.Rand = 0.1f;
-	opacity.NumKeyFrames = 0;
-	opacity.KeyTimes = NULL;
-	opacity.Values = NULL;
+	float alphas[2] = { p.Opacity * 0.85f + p.OpacityEnd * 0.15f, p.OpacityEnd };
+	opacity.Start = p.Opacity;
+	opacity.Rand = 0.0f;
+	opacity.NumKeyFrames = 2;
+	opacity.KeyTimes = times;
+	opacity.Values = alphas;
 
 	ParticlePropertyStruct<float> size;
-	size.Start = particle_size;
-	size.Rand = particle_size * 0.5f;
-	size.NumKeyFrames = 0;
-	size.KeyTimes = NULL;
-	size.Values = NULL;
+	float sizes[2] = { p.Size + (p.SizeEnd - p.Size) * 0.6f, p.SizeEnd };
+	size.Start = p.Size;
+	size.Rand = p.Size * 0.35f;
+	size.NumKeyFrames = 2;
+	size.KeyTimes = times;
+	size.Values = sizes;
 
 	ParticlePropertyStruct<float> zero;
 	zero.Start = 0.0f;
@@ -488,56 +619,122 @@ static ParticleEmitterClass * Create_Blood_Emitter(	float rate, int burst, const
 	zero.KeyTimes = NULL;
 	zero.Values = NULL;
 
-	int count = (int)(burst * _Settings.BloodAmount + 0.5f);
-	if (count < 1) {
-		count = 1;
+	float rate = p.Rate * _Settings.BloodAmount;
+	if (rate < 1.0f) {
+		rate = 1.0f;
 	}
-
-	ParticleEmitterClass * emitter = new ParticleEmitterClass(
-		rate, count,
-		new Vector3SolidSphereRandomizer(0.03f),					// emitter owns the randomizers
-		velocity,
-		new Vector3SolidSphereRandomizer(velocity_random),
+	return new ParticleEmitterClass(
+		rate, p.Burst > 0 ? p.Burst : 1,
+		new Vector3SolidSphereRandomizer(p.Spread),					// emitter owns the randomizers
+		p.Velocity,
+		new Vector3SolidSphereRandomizer(p.VelocityRandom),
 		0.0f, 0.0f,
 		color, opacity, size, zero, 3.14f, zero, zero,
-		Vector3(0.0f, 0.0f, -9.8f),
-		particle_life,
+		Vector3(0.0f, 0.0f, -p.Gravity),
+		p.Life,
 		tex,
 		ShaderClass::_PresetAlphaSpriteShader);
-	tex->Release_Ref();
-	return emitter;
 }
 
 /*
-** A short burst of blood in the world, along dir.
+** Older callers (stump fountains): a stream of droplets.
+*/
+static ParticleEmitterClass * Create_Blood_Emitter(	float rate, int burst, const Vector3 & velocity, float velocity_random,
+																	float particle_size, float particle_life, const char * /*texture_name*/ )
+{
+	BloodParticleStruct p;
+	p.Rate = rate * 1.6f; p.Burst = burst; p.Velocity = velocity; p.VelocityRandom = velocity_random;
+	p.Spread = 0.015f; p.Size = particle_size * 0.55f; p.SizeEnd = particle_size * 0.35f;
+	p.Opacity = 0.95f; p.OpacityEnd = 0.0f; p.Life = particle_life + 0.2f; p.Gravity = 9.8f; p.Texture = 0;
+	return Make_Blood_Emitter(p);
+}
+
+static void Start_Blood_Emitter(ParticleEmitterClass * emitter, const Vector3 & pos, const Vector3 & dir, float run, float life)
+{
+	if (emitter == NULL) {
+		return;
+	}
+	// The emitter's +X is the spurt direction
+	Matrix3D tm(true);
+	tm.Obj_Look_At(pos, pos + dir, FreeRandom.Get_Float(0.0f, DEG_TO_RADF(360.0f)));
+	emitter->Set_Transform(tm);
+	emitter->Start();
+	Add_To_Scene(emitter);
+	Add_Timed(emitter, run, run + life + 0.1f, pos, 0.0f);
+	emitter->Release_Ref();
+}
+
+/*
+** Where a drop thrown from pos with velocity vel comes down on the level, and when.
+*/
+static bool Drop_Landing(const Vector3 & pos, Vector3 vel, Vector3 * hit, Vector3 * normal, float * when)
+{
+	const float step = 0.05f;
+	Vector3 p = pos;
+	for (float t = 0.0f; t < 1.5f; t += step) {
+		Vector3 next = p + vel * step + Vector3(0.0f, 0.0f, -4.9f * step * step);
+		if (Cast_Terrain_Ray(p, next, hit, normal)) {
+			*when = t + step * 0.5f;
+			return true;
+		}
+		vel.Z -= 9.8f * step;
+		p = next;
+	}
+	return false;
+}
+
+/*
+** A spurt of blood from a wound, along dir (Brutally RealRTCW style): a jet of small drops
+** that arcs and falls, a few heavier globs, a quick red mist at the wound, and splats where
+** the drops come down. count scales the jet; duration is how long it pumps.
 */
 static void Spray_Blood(const Vector3 & pos, const Vector3 & dir, float speed, int count, float duration)
 {
 	if (!_Settings.Blood) {
 		return;
 	}
-	// 'count' particles in total: emit 'count' bursts of one over 'duration' seconds
-	float rate = (duration > 0.01f) ? (float)count / duration : 60.0f;
-	ParticleEmitterClass * emitter = Create_Blood_Emitter(rate, 1, Vector3(speed, 0.0f, 0.0f), speed * 0.35f,
-		0.035f, 0.6f, GORE_TEX_SPRAY);
-	if (emitter == NULL) {
-		return;
-	}
-
 	Vector3 d = dir;
 	if (d.Length2() < 0.0001f) {
 		d.Set(0.0f, 0.0f, 1.0f);
 	}
 	d.Normalize();
+	const float pump = WWMath::Clamp(duration * 1.6f, 0.12f, 0.6f);
 
-	// The emitter's +X is the spray direction
-	Matrix3D tm(true);
-	tm.Obj_Look_At(pos, pos + d, 0.0f);
-	emitter->Set_Transform(tm);
-	emitter->Start();
-	Add_To_Scene(emitter);
-	Add_Timed(emitter, duration, duration + 1.0f, pos, 0.0f);
-	emitter->Release_Ref();
+	// The jet: many small drops, close together so they read as a stream
+	BloodParticleStruct jet;
+	jet.Rate = count * 2.5f / pump; jet.Burst = 1;
+	jet.Velocity.Set(speed * 1.1f, 0.0f, 0.0f); jet.VelocityRandom = speed * 0.22f; jet.Spread = 0.012f;
+	jet.Size = 0.016f; jet.SizeEnd = 0.010f; jet.Opacity = 0.95f; jet.OpacityEnd = 0.0f;
+	jet.Life = 0.85f; jet.Gravity = 9.8f; jet.Texture = 0;
+	Start_Blood_Emitter(Make_Blood_Emitter(jet), pos, d, pump, jet.Life);
+
+	// Heavier globs, slower and wider
+	BloodParticleStruct globs = jet;
+	globs.Rate = 40.0f; globs.Burst = count >= 12 ? 4 : 2;
+	globs.Velocity.Set(speed * 0.6f, 0.0f, 0.0f); globs.VelocityRandom = speed * 0.45f;
+	globs.Size = 0.030f; globs.SizeEnd = 0.020f; globs.Life = 1.0f;
+	Start_Blood_Emitter(Make_Blood_Emitter(globs), pos, d, 0.03f, globs.Life);
+
+	// A fast mist at the wound that spreads and is gone
+	BloodParticleStruct mist;
+	mist.Rate = 60.0f; mist.Burst = count >= 12 ? 5 : 3;
+	mist.Velocity.Set(speed * 0.3f, 0.0f, 0.0f); mist.VelocityRandom = speed * 0.18f; mist.Spread = 0.02f;
+	mist.Size = 0.05f; mist.SizeEnd = 0.24f; mist.Opacity = 0.55f; mist.OpacityEnd = 0.0f;
+	mist.Life = 0.35f; mist.Gravity = 0.6f; mist.Texture = 1;
+	Start_Blood_Emitter(Make_Blood_Emitter(mist), pos, d, 0.03f, mist.Life);
+
+	// Splats where the leading drops come down, when they get there
+	static const char * drops[] = { "g_splat2.tga", "g_splat1.tga", "g_splat3.tga" };
+	const int leaders = count >= 12 ? 3 : 1;
+	for (int i = 0; i < leaders; i++) {
+		Vector3 vel = d * speed * FreeRandom.Get_Float(0.8f, 1.15f) + Random_Unit_Vector() * speed * 0.15f;
+		Vector3 hit, normal;
+		float when;
+		if (Drop_Landing(pos, vel, &hit, &normal, &when)) {
+			Add_Landing_Splat(hit, normal, drops[FreeRandom.Get_Int(ARRAY_COUNT(drops))],
+				FreeRandom.Get_Float(0.10f, 0.22f), when);
+		}
+	}
 }
 
 /*
@@ -1030,12 +1227,19 @@ void GoreManager::Init( void )
 void GoreManager::Shutdown( void )
 {
 	Level_Unloaded();
+	Release_Blood_Particle_Textures();
     VoxelSkin::Shutdown();
 	_Initialized = false;
 }
 
 static bool _OfflineBotGore=false;
 void GoreManager::Set_Offline_Bot_Mode(bool enabled) {_OfflineBotGore=enabled;}
+
+bool GoreManager::Replaces_Hit_Effects( void )
+{
+	// Our spurts take the place of the stock flesh-hit puffs (the impact sound stays).
+	return Is_Enabled() && _Settings.Blood;
+}
 
 bool GoreManager::Is_Enabled( void )
 {
@@ -2511,6 +2715,8 @@ void GoreManager::Update( float dt )
 			if (t.Emitter != NULL) {
 				t.Emitter->Remove();
 				t.Emitter->Release_Ref();
+			} else if (t.Decal != NULL) {
+				Blood_Decal(t.Position, t.Normal, t.Decal, t.Size);		// a drop landing
 			} else {
 				Vector3 hit, normal;
 				if (Cast_Terrain_Ray(t.Position + Vector3(0.0f, 0.0f, 0.5f), t.Position - Vector3(0.0f, 0.0f, 2.0f), &hit, &normal)) {

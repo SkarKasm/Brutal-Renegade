@@ -71,6 +71,7 @@ public:
 	static void Restore_Thermal_State(SoldierGameObj *soldier);
 	static void Set_Offline_Bot_Mode(bool enabled);
 	static bool		Is_Enabled( void );
+	static bool		Replaces_Hit_Effects( void );	// gore blood replaces the stock flesh-hit emitters
 	static bool		Corpse_Hits_Enabled( void );
 	static bool Keep_Chemical_Corpse(SoldierGameObj *soldier);
     static bool Prepare_Voxel_Bullet(SoldierGameObj *soldier,const OffenseObjectClass &offense,

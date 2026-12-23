@@ -54,6 +54,12 @@ wwconfig_ids.rpt
 wwconfig_ids.h
 IDL_*.loc
 
+# This PC's folders (copy local-paths.example.cfg)
+/local-paths.cfg
+
+# Local backups
+/.backup-*/
+
 # Local builds, caches and diagnostics
 /build*/
 /Code/RenegadeVR/build*/
@@ -75,3 +81,7 @@ IDL_*.loc
 *.exe
 *.dll
 
+
+# Converted third-party art (Lowpoly Skeleton by 606tom, RenderHub licence): ships inside
+# the built game only. Regenerate with Code/Tools/VoxelGore/lowpoly_skeleton_convert.py.
+/Code/VoxelGore/gore/lowpoly_skeleton_data.inc

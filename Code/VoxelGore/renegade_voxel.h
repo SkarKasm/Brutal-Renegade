@@ -73,6 +73,11 @@ const BRVG_DrawView *BRVG_GetDraw(const BRVG_Snapshot *snapshot);
 void BRVG_ReleaseDraw(const BRVG_Snapshot *snapshot);
 BRVG_Stats BRVG_GetStats(void);
 const char *BRVG_LastError(void);
+// Bones inside new templates: 1 = the anatomical low-poly skeleton fitted between
+// the character's joints (falls back to rods for non-standard rigs), 0 = rod bones.
+void BRVG_SetSkeleton(int anatomical);
+// Which bones the last BRVG_CreateModel used, one line for the log.
+const char *BRVG_LastSkeleton(void);
 #ifdef __cplusplus
 }
 #endif

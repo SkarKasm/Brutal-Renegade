@@ -26,7 +26,7 @@ Detached original-skin pieces now have frozen impact palettes, cosmetic scene no
 
 Renegade.exe builds successfully. The 25 adapter checks and 14,262 engine skinning comparisons pass. A new headless native_bridge_check passes precise-hit adoption, shared-model instance isolation, cut/flesh command submissions through the real MeshClass::Render hook and level cleanup. Its offline draw sink replaces only GPU submission; no game/window/device was launched.
 
-Installed ONLY into <RENEGADE_DIR>/RenegadeVR Test. Prior test EXE/config backed up under Voxel-backup-*. Matching PDB and VOXEL-GORE-TEST.txt installed. Main EXE hash verified unchanged. See Code/Tools/VoxelGore/output/native-deployment.json. User GPU/visual testing is the next gate. No main-install changes, game launch, remote preview or image transfer.
+Installed ONLY into the test copy. Prior test EXE/config backed up under Voxel-backup-*. Matching PDB and VOXEL-GORE-TEST.txt installed. Main EXE hash verified unchanged. See Code/Tools/VoxelGore/output/native-deployment.json. User GPU/visual testing is the next gate. No main-install changes, game launch, remote preview or image transfer.
 
 ## 2026-11-04 follow-up: attached heads and vanilla weapons
 

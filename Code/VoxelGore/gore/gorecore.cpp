@@ -113,6 +113,15 @@ void VoxelBody::copyStateFrom(const VoxelBody& source) {
     origin = source.origin;
     layout_ = source.layout_ ? source.layout_ : &source;
     state = source.state;
+    everted_ = source.everted_;     // a piece copied from a body keeps its exit crowns
+}
+
+void VoxelBody::restoreEverted(const std::unordered_map<int, uint8_t>& cells) {
+    for (const auto& c : cells) {
+        if (c.first < 0 || (size_t)c.first >= state.size() || state[c.first] != EMPTY) continue;
+        state[c.first] = EVERTED;
+        everted_[c.first] = c.second;
+    }
 }
 
 void VoxelBody::computeDepth() {
@@ -160,8 +169,12 @@ void VoxelBody::addBoneRod(V3 a, V3 b, float r, uint8_t boneId) {
 }
 
 // ------------------------------------------------------------------ carving
+static float exitCrownScale = 1.0f;
+void SetExitCrownScale(float scale) { exitCrownScale = scale > 0 ? (scale < 3 ? scale : 3) : 0; }
+float ExitCrownScale() { return exitCrownScale; }
+
 Wound VoxelBody::carve(V3 entry, V3 dir, float rIn, float rOut, float energy,
-                      const uint8_t* boneMask) {
+                      const uint8_t* boneMask, float evertScale) {
     Wound w{}; w.entry = entry; w.dir = norm(dir); w.rIn = rIn; w.rOut = rOut;
     const float step = cell * 0.5f, maxL = 1.2f;
     const float boneCost = 6.0f;                    // a metre of bone = 6 m of flesh
@@ -211,10 +224,120 @@ Wound VoxelBody::carve(V3 entry, V3 dir, float rIn, float rOut, float energy,
             V3 d = p - c; float along = dot(d, w.dir);
             if (len(d - w.dir * along) > r || fabsf(along) > step) continue;
             if (state[i] == BONE) w.boneCellsHit++;
+            if (state[i] == EVERTED) forgetEverted(i);
             state[i] = CARVED; w.cellsRemoved++;
         }
     }
+    if (w.exited && lastFilled >= 0) {
+        w.exitPoint = entry + w.dir * lastFilled;
+        const float scale = evertScale < 0 ? ExitCrownScale() : evertScale;
+        if (scale > 0) w.evertedCells = evert(w.exitPoint, w.dir, rOut, scale, boneMask);
+    }
     return w;
+}
+
+// ------------------------------------------------------------------ exit crown
+static inline float hash01(uint32_t x) {
+    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+    return (x & 0xffffff) / 16777215.0f;
+}
+
+int VoxelBody::evert(V3 E, V3 dir, float rOut, float scale, const uint8_t* boneMask) {
+    const V3 d = norm(dir);
+    if (len(d) < 0.5f || rOut <= 0 || scale <= 0 || state.empty()) return 0;
+    // Petal geometry: a crown around the hole, open in the middle, flaring out.
+    const float H = std::min(cell * 2.5f + rOut * 0.5f, cell * 4.5f) * scale;   // tallest petal
+    const float ri = rOut * 0.9f;                   // the hole stays open (nothing grows over it)
+    const float ro = rOut * 1.8f + cell;            // where the torn skin ends
+    V3 u = norm(cross(d, fabsf(d.z) < 0.9f ? V3{0, 0, 1} : V3{1, 0, 0}));
+    V3 v = cross(d, u);
+    // a different crown for every exit: petal count, phase and sizes from where it is
+    const int ex = (int)floorf((E.x - origin.x) / cell), ey = (int)floorf((E.y - origin.y) / cell), ez = (int)floorf((E.z - origin.z) / cell);
+    const uint32_t seed = (uint32_t)(ex * 73856093) ^ (uint32_t)(ey * 19349663) ^ (uint32_t)(ez * 83492791);
+    const int petals = 5 + (int)(hash01(seed) * 3.0f);
+    const float phase = hash01(seed + 1) * 6.2831853f;
+    float amp[8];
+    for (int k = 0; k < 8; ++k) amp[k] = 0.55f + 0.45f * hash01(seed + 10 + k);
+
+    const float reach = ro + H + 2 * cell;
+    const int x0 = std::max(0, (int)floorf((E.x - reach - origin.x) / cell)), x1 = std::min(nx - 1, (int)ceilf((E.x + reach - origin.x) / cell));
+    const int y0 = std::max(0, (int)floorf((E.y - reach - origin.y) / cell)), y1 = std::min(ny - 1, (int)ceilf((E.y + reach - origin.y) / cell));
+    const int z0 = std::max(0, (int)floorf((E.z - reach - origin.z) / cell)), z1 = std::min(nz - 1, (int)ceilf((E.z + reach - origin.z) / cell));
+    if (x0 > x1 || y0 > y1 || z0 > z1) return 0;
+    auto bodyCell = [&](V3 p, int& at) {
+        int x = (int)floorf((p.x - origin.x) / cell), y = (int)floorf((p.y - origin.y) / cell), z = (int)floorf((p.z - origin.z) / cell);
+        if (!in(x, y, z)) return false;
+        at = id(x, y, z);
+        return state[at] == SOLID || state[at] == BONE;     // the original body only
+    };
+    std::vector<std::pair<int, uint8_t>> add;
+    for (int z = z0; z <= z1; ++z) for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) {
+        const int i = id(x, y, z);
+        if (state[i] != EMPTY) continue;
+        const V3 p = centre(x, y, z), rel = p - E;
+        const float along = dot(rel, d);
+        if (along < -rOut) continue;                // the far side of the body, not the exit
+        const V3 radial = rel - d * along;
+        const float rr = len(radial);
+        if (rr < ri || rr > ro) continue;
+        const float f = 1.0f - (rr - ri) / (ro - ri);        // 1 at the rim, 0 at the torn edge
+        float theta = atan2f(dot(radial, v), dot(radial, u)) - phase;
+        const float wave = 0.5f + 0.5f * cosf(petals * theta);
+        int petal = (int)floorf((theta < 0 ? theta + 6.2831853f * 4 : theta) * petals / 6.2831853f + 0.5f) % petals;
+        const float h = H * (0.35f + 0.65f * amp[petal & 7] * powf(wave, 1.2f)) * (0.3f + 0.7f * f)
+                      + (hash01(seed + 100 + (uint32_t)i) - 0.5f) * cell * 0.9f;   // ragged
+        if (h < cell * 0.5f) continue;
+        // the skin it stands on: straight back against the shot, near the exit
+        int support = -1;
+        float s = -1;
+        for (float t = cell * 0.5f; t <= h + cell * 0.5f; t += cell * 0.5f) {
+            int at;
+            if (bodyCell(p - d * t, at)) { support = at; s = t; break; }
+        }
+        if (support < 0 || s > h) continue;
+        if (boneMask && !boneMask[boneAt(support)]) continue;
+        const int sx = support % nx, sy = (support / nx) % ny, sz = support / (nx * ny);
+        if (len(centre(sx, sy, sz) - E) > ro + 2 * cell) continue;   // another limb behind, not this skin
+        add.push_back({i, boneAt(support)});
+    }
+    for (const auto& a : add) { state[a.first] = EVERTED; everted_[a.first] = a.second; }
+    // Keep only flesh joined to the body (6-connected): no floating flecks.
+    std::vector<int> stack;
+    std::unordered_map<int, char> reached;
+    const int D[6][3] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+    for (const auto& a : add) {
+        const int i = a.first, x = i % nx, y = (i / nx) % ny, z = i / (nx * ny);
+        for (auto& o : D) {
+            const int X = x + o[0], Y = y + o[1], Z = z + o[2];
+            if (in(X, Y, Z) && (state[id(X, Y, Z)] == SOLID || state[id(X, Y, Z)] == BONE)) { reached[i] = 1; stack.push_back(i); break; }
+        }
+    }
+    while (!stack.empty()) {
+        const int i = stack.back(); stack.pop_back();
+        const int x = i % nx, y = (i / nx) % ny, z = i / (nx * ny);
+        for (auto& o : D) {
+            const int X = x + o[0], Y = y + o[1], Z = z + o[2];
+            if (!in(X, Y, Z)) continue;
+            const int j = id(X, Y, Z);
+            if (state[j] == EVERTED && !reached.count(j)) { reached[j] = 1; stack.push_back(j); }
+        }
+    }
+    int kept = 0;
+    for (const auto& a : add) {
+        if (reached.count(a.first)) { ++kept; continue; }
+        state[a.first] = EMPTY;
+        everted_.erase(a.first);
+    }
+    if (kept) {     // the crown is part of what this shot changed
+        const int bx0 = std::max(0, x0 - 2), by0 = std::max(0, y0 - 2), bz0 = std::max(0, z0 - 2);
+        const int bx1 = std::min(nx, x1 + 3), by1 = std::min(ny, y1 + 3), bz1 = std::min(nz, z1 + 3);
+        if (dirty[3] <= dirty[0]) { dirty[0] = bx0; dirty[1] = by0; dirty[2] = bz0; dirty[3] = bx1; dirty[4] = by1; dirty[5] = bz1; }
+        else {
+            dirty[0] = std::min(dirty[0], bx0); dirty[1] = std::min(dirty[1], by0); dirty[2] = std::min(dirty[2], bz0);
+            dirty[3] = std::max(dirty[3], bx1); dirty[4] = std::max(dirty[4], by1); dirty[5] = std::max(dirty[5], bz1);
+        }
+    }
+    return kept;
 }
 
 void VoxelBody::removeComponent(int lab) {
@@ -284,7 +407,10 @@ std::vector<Piece> VoxelBody::pieces(int crumbCells, const int8_t* legSide) {
     for (size_t i = 0; i < N; ++i) {
         if (label_[i] < 0) continue;
         int r = remap[label_[i]];
-        if (r < 0) state[i] = CARVED;
+        if (r < 0) {
+            if (state[i] == EVERTED) { forgetEverted((int)i); state[i] = EMPTY; }    // torn flesh: gone, no hole
+            else state[i] = CARVED;
+        }
         label_[i] = r;
     }
     int big = -1, bc = -1;
@@ -322,7 +448,7 @@ Mesh VoxelBody::remeshRegion(bool onlyWounds, int rx0, int ry0, int rz0, int rx1
         V3 acc{0, 0, 0}; int n = 0; int fx = -1, fy = 0, fz = 0; int best = 1 << 30; bool touchesWound = false;
         for (int c = 0; c < 8; ++c) {
             int ax = x + (c & 1), ay = y + ((c >> 1) & 1), az = z + ((c >> 2) & 1);
-            if (in(ax, ay, az) && state[id(ax, ay, az)] == CARVED) touchesWound = true;
+            if (in(ax, ay, az) && (state[id(ax, ay, az)] == CARVED || state[id(ax, ay, az)] == EVERTED)) touchesWound = true;
             if (F(ax, ay, az)) {                        // shallowest filled cell sets the colour
                 int d = state[id(ax, ay, az)] == BONE ? 1000 : depthAt(id(ax, ay, az));
                 if (d < best) { best = d; fx = ax; fy = ay; fz = az; }
@@ -351,7 +477,7 @@ Mesh VoxelBody::remeshRegion(bool onlyWounds, int rx0, int ry0, int rz0, int rx1
     rx1 = std::min(nx, rx1); ry1 = std::min(ny, ry1); rz1 = std::min(nz, rz1);
     for (int z = rz0; z < rz1; ++z) for (int y = ry0; y < ry1; ++y) for (int x = rx0; x < rx1; ++x) {
         int a = id(x, y, z);
-        if (onlyWounds && state[a] == EMPTY) continue;
+        if (onlyWounds && state[a] == EMPTY && everted_.empty()) continue;
         for (int k = 0; k < 3; ++k) {
             int X = x + (k == 0), Y = y + (k == 1), Z = z + (k == 2);
             if (!in(X, Y, Z)) continue;
@@ -360,11 +486,14 @@ Mesh VoxelBody::remeshRegion(bool onlyWounds, int rx0, int ry0, int rz0, int rx1
             if (fa == fb) continue;
             int group = 0;
             if (onlyWounds) {
-                const int carved = fa ? b : a;
-                if (state[carved] != CARVED) continue;
-                group = groupOf(carved);
+                const int fill = fa ? a : b, other = fa ? b : a;
+                const bool wall = state[other] == CARVED;
+                // the outside of an exit crown: torn flesh against the air
+                const bool flap = state[fill] == EVERTED && state[other] == EMPTY;
+                if (!wall && !flap) continue;
+                group = groupOf(wall ? other : fill);
                 // The boundary between two bone groups is not a wound wall.
-                if (group && groupOf(fa ? a : b) != group) continue;
+                if (wall && group && groupOf(fill) != group) continue;
             }
             // the 4 blocks sharing this face's edge ring
             int q[4];

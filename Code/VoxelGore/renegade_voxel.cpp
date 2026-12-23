@@ -9,6 +9,9 @@
 #include <cstring>
 #include <set>
 #include "reference/cg_gore.cpp"
+#include "gore/lowpoly_skeleton.h"
+#include <algorithm>
+#include <cctype>
 
 static_assert(sizeof(int)==sizeof(int32_t),"reference indices require 32-bit int");
 #if UINTPTR_MAX == 0xffffffffu
@@ -41,6 +44,8 @@ std::array<ModelInfo,MAX_MODELS+1> modelInfo;
 std::array<BodyInfo,MAX_BODIES+1> bodyInfo;
 std::set<const BRVG_Snapshot*> snapshots;
 std::string error;
+int skeletonMode=1;
+std::string lastSkeleton;
 uint32_t generation=0;uint64_t currentFrame=0,totalRebuilds=0,cacheHits=0;bool frameValid=false,rebuildUsed=false;
 void require(bool yes,const char* message){if(!yes)throw std::runtime_error(message);}
 bool finite(float f){return std::isfinite(f);}
@@ -65,6 +70,9 @@ void restoreGrid(Body &body, const Model &model)
     if (body.compactMask.empty()) return;
     const size_t count = model.vb.state.size();
     require(owned() + count < MemoryLimit, "body restore memory budget");
+    // The carved mask holds the wounds; exit crowns (everted flesh) keep their
+    // own list on the grid, put back over the restored occupancy.
+    const auto everted = body.vb.takeEverted();
     body.vb.copyStateFrom(model.vb);
     for (size_t i = 0; i < body.compactMask.size(); ++i) {
         const uint8_t bits = body.compactMask[i];
@@ -72,6 +80,7 @@ void restoreGrid(Body &body, const Model &model)
         for (unsigned k = 0; k < 8 && i * 8 + k < count; ++k)
             if (bits & (1u << k)) body.vb.state[i * 8 + k] = gore::CARVED;
     }
+    body.vb.restoreEverted(everted);
     std::vector<uint8_t>().swap(body.compactMask);
 }
 
@@ -147,9 +156,99 @@ void boneRods(Model& m,const char* names) {
         else if(name.find("THIGH")!=std::string::npos)r=.016f;else if(name.find("CALF")!=std::string::npos)r=.013f;
         if(r)m.vb.addBoneRod(ToV3(m.rest[parent].t),ToV3(m.rest[child].t),r,uint8_t(parent));}
 }
+
+// ---- the anatomical skeleton (gore/lowpoly_skeleton.h)
+int boneIndex(const Model &m, const char *names, const char *wanted)
+{
+    for (int i = 0; i < m.numBones; ++i) {
+        const char *name = names + size_t(i) * 32;
+        int k = 0;
+        while (k < 32 && wanted[k] && std::toupper((unsigned char)name[k]) == wanted[k]) ++k;
+        if (!wanted[k] && (k == 32 || name[k] == 0)) return i;
+    }
+    return -1;
+}
+
+// A standard Renegade biped (the S_A_HUMAN family): trunk, legs and arms.
+// Any other rig keeps the rods.
+bool anatomicalBody(Model &m, const char *names, std::string &note)
+{
+    gore::skeleton::BipedRig rig;
+    const int pelvis = boneIndex(m, names, "C PELVIS"), neck = boneIndex(m, names, "C NECK"),
+              head = boneIndex(m, names, "C HEAD");
+    if (pelvis < 0 || neck < 0 || head < 0) { note = "rods (not a standard biped)"; return false; }
+    rig.pelvis = ToV3(m.rest[pelvis].t);
+    rig.neck = ToV3(m.rest[neck].t);
+    rig.head = ToV3(m.rest[head].t);
+    static const char *const sides[2] = { "C L ", "C R " };
+    for (int i = 0; i < 2; ++i) {
+        const std::string s = sides[i];
+        const int thigh = boneIndex(m, names, (s + "THIGH").c_str()), calf = boneIndex(m, names, (s + "CALF").c_str()),
+                  foot = boneIndex(m, names, (s + "FOOT").c_str()), toe = boneIndex(m, names, (s + "TOE0").c_str()),
+                  upper = boneIndex(m, names, (s + "UPPERARM").c_str()), fore = boneIndex(m, names, (s + "FOREARM").c_str()),
+                  hand = boneIndex(m, names, (s + "HAND").c_str());
+        if (thigh < 0 || calf < 0 || foot < 0 || upper < 0 || fore < 0 || hand < 0) {
+            note = "rods (not a standard biped)";
+            return false;
+        }
+        rig.thigh[i] = ToV3(m.rest[thigh].t); rig.calf[i] = ToV3(m.rest[calf].t); rig.foot[i] = ToV3(m.rest[foot].t);
+        rig.hasToe[i] = toe >= 0;
+        if (toe >= 0) rig.toe[i] = ToV3(m.rest[toe].t);
+        rig.upperarm[i] = ToV3(m.rest[upper].t); rig.forearm[i] = ToV3(m.rest[fore].t); rig.hand[i] = ToV3(m.rest[hand].t);
+        rig.ownerThigh[i] = thigh; rig.ownerCalf[i] = calf; rig.ownerFoot[i] = foot;
+        rig.ownerUpperarm[i] = upper; rig.ownerForearm[i] = fore; rig.ownerHand[i] = hand;
+    }
+    gore::skeleton::FitReport report;
+    if (!gore::skeleton::FitBody(m.vb, rig, .012f, &report) || report.bodyCells == 0) {
+        note = "rods (skeleton did not fit: " + report.text + ")";
+        return false;
+    }
+    note = "skeleton: " + report.text;
+    return true;
+}
+
+// A separate rigid head (the S_A_HEAD family): skull and jaw on the head bone,
+// the bone that owns most of the mesh. In its own space the face looks along
+// +X and the skull rises along +Z from the pivot.
+bool anatomicalHead(Model &m, const gore::Body &skin, std::string &note)
+{
+    std::vector<int> owners(size_t(m.numBones), 0);
+    for (uint8_t b : skin.bone) if (b < owners.size()) ++owners[b];
+    const int bone = int(std::max_element(owners.begin(), owners.end()) - owners.begin());
+    V3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+    int ahead = 0, behind = 0;
+    for (size_t v = 0; v < skin.pos.size(); ++v) {
+        if (skin.bone[v] != bone) continue;
+        const V3 p = Point(m.restInv[bone], skin.pos[v]);
+        lo = { std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z) };
+        hi = { std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z) };
+        if (p.x > 0) ++ahead; else ++behind;
+    }
+    const float width = hi.y - lo.y, depth = hi.x - lo.x, height = hi.z;
+    // Sanity: the head stands on its pivot, is roughly symmetric left/right.
+    if (owners[bone] < 100 || lo.z < -.06f || height < .1f || height > .45f ||
+        height < .6f * std::max(width, depth) || std::fabs(hi.y + lo.y) > .25f * width) {
+        note = "head shell (head axes not recognised)";
+        return false;
+    }
+    // The face carries most of the vertices; trust that over the sign of +X.
+    const float facing = ahead >= behind ? 1.0f : -1.0f;
+    const V3 up = gore::norm(Dir(m.rest[bone], V3{0, 0, 1}));
+    const V3 forward = gore::norm(Dir(m.rest[bone], V3{1, 0, 0})) * facing;
+    gore::skeleton::FitReport report;
+    if (!gore::skeleton::FitHead(m.vb, ToV3(m.rest[bone].t), up, forward, height, .006f, &report) ||
+        report.bodyCells < 100) {
+        note = "head shell (skull did not fit: " + report.text + ")";
+        return false;
+    }
+    note = "skeleton: " + report.text + (facing < 0 ? " (faces -X)" : "");
+    return true;
+}
 }
 extern "C" {
 const char* BRVG_LastError(){return error.c_str();}
+void BRVG_SetSkeleton(int anatomical){skeletonMode=anatomical?1:0;}
+const char* BRVG_LastSkeleton(){return lastSkeleton.c_str();}
 BRVG_Model BRVG_CreateModel(const BRVG_ModelDesc* d) {
  try {error.clear();require(d && d->size==sizeof(*d) && d->version==BRVG_ABI_VERSION,"model ABI mismatch");require(d->bone_count>0 && d->bone_count<=MAX_BONES && d->surface_count>0 && d->surface_count<=VRG_MAX_SURFS,"model limits");require(d->parents && d->surfaces && d->bone_names,"missing model arrays");checkPose(d->rest_palette,d->bone_count);
     int slot=1;while(slot<=MAX_MODELS && models[slot])++slot;require(slot<=MAX_MODELS,"model cache full");
@@ -163,8 +262,15 @@ BRVG_Model BRVG_CreateModel(const BRVG_ModelDesc* d) {
     float cell=d->cell_m>0?d->cell_m:(d->rigid_head?BRVG_DEFAULT_HEAD_CELL_M:BRVG_DEFAULT_BODY_CELL_M);require(finite(cell) && cell>=.005f && cell<=.03f,"cell size outside supported range");
     V3 lo=skin.pos[0],hi=lo;for(auto p:skin.pos){lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};}
     double cells=(ceil((hi.x-lo.x)/cell)+8)*(ceil((hi.y-lo.y)/cell)+8)*(ceil((hi.z-lo.z)/cell)+8);require(cells<=4000000 && owned()+uint64_t(cells)*16<MemoryLimit,"voxel template budget");
-    require(m->vb.build(skin,cell),"voxel build failed");boneRods(*m,d->bone_names);
-    if(m->head){for(size_t i=0;i<m->vb.state.size();++i){float depth=m->vb.depth[i]*cell;if(m->vb.filled(int(i)) && depth>=.006f && depth<=.025f)m->vb.state[i]=gore::BONE;}}
+    require(m->vb.build(skin,cell),"voxel build failed");
+    // Bones: the anatomical skeleton where the rig is a standard one, else the
+    // original rods (and the skull shell of a separate head).
+    bool anatomical=false;
+    if(!skeletonMode)lastSkeleton="rods (gore.ini Skeleton=0)";
+    else if(!gore::skeleton::Available())lastSkeleton="rods (skeleton data not built in)";
+    else anatomical=m->head?anatomicalHead(*m,skin,lastSkeleton):anatomicalBody(*m,d->bone_names,lastSkeleton);
+    if(!anatomical){boneRods(*m,d->bone_names);
+        if(m->head){for(size_t i=0;i<m->vb.state.size();++i){float depth=m->vb.depth[i]*cell;if(m->vb.filled(int(i)) && depth>=.006f && depth<=.025f)m->vb.state[i]=gore::BONE;}}}
     auto& info = modelInfo[slot];
     int leftThigh = -1, rightThigh = -1;
     for (uint32_t i = 0; i < d->bone_count; ++i) {

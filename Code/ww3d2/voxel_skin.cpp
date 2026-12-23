@@ -9,6 +9,7 @@
 #include <string>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstdarg>
 #include <cstring>
 #include <stdexcept>
@@ -164,7 +165,8 @@ std::shared_ptr<Template> makeTemplate(MeshClass *mesh,bool allowReclaim=true) {
     result->identity=key;result->model=model;model->Add_Ref();result->bones=nb;
     buildSoakSurface(result->soakSurface, *model, rest, positions);
     templates[key]=result;
-    log("template %s: %d vertices, %d triangles, %d bones, cell %.4fm%s",model->Get_Name(),nv,nt,nb,desc.cell_m,headOnly?" HEAD":"");return result;
+    log("template %s: %d vertices, %d triangles, %d bones, cell %.4fm%s",model->Get_Name(),nv,nt,nb,desc.cell_m,headOnly?" HEAD":"");
+    log("  bones %s",BRVG_LastSkeleton());return result;
 }
 struct MaterialGroup {
     VertexMaterialClass *material=NULL;TextureClass *texture0=NULL,*texture1=NULL;ShaderClass shader;
@@ -370,9 +372,10 @@ TextureClass *getStainTexture(int stage)
             // blend mode, and the center darkens green/blue more than red.
             const float heat = stage ? coverage * (.31f + .17f * stage) *
                 (.85f + .15f * std::sin(u*71+v*54) * std::cos(u*31-v*93)) : 0;
-            const uint32_t r = uint32_t(255 * (1 - (stage ? .82f * heat : .30f * coverage)));
-            const uint32_t g = uint32_t(255 * (1 - (stage ? .98f * heat : .71f * coverage)));
-            const uint32_t b = uint32_t(255 * (1 - (stage ? heat : .67f * coverage)));
+            // Blood soak: the crimson of the pools (keeps red, takes nearly all green and blue).
+            const uint32_t r = uint32_t(255 * (1 - (stage ? .82f * heat : .45f * coverage)));
+            const uint32_t g = uint32_t(255 * (1 - (stage ? .98f * heat : .94f * coverage)));
+            const uint32_t b = uint32_t(255 * (1 - (stage ? heat : .94f * coverage)));
             row[x] = 0xff000000u | (r << 16) | (g << 8) | b;
         }
     }
@@ -588,7 +591,14 @@ void flesh(const BRVG_DrawView &draw,RenderInfoClass &info,bool base) {
 namespace VoxelSkin {
 void Set_Piece_Callbacks(AddPiece add,MovePiece move,TerrainRay ray){addPiece=add;movePiece=move;terrainRay=ray;}
 void Set_Offline_Draw_Sink(OfflineDrawSink sink){offlineSink=sink;}
-void Configure(bool active,const char *path){Shutdown();enabled=active;if(active && path){std::string name(path);size_t slash=name.find_last_of("/\\");name=(slash==std::string::npos?std::string():name.substr(0,slash+1))+"voxel_gore.log";logFile=fopen(name.c_str(),"w");logLines=0;log("Voxel gore enabled: SP ballistic cosmetics, 1cm, private DX8 draws");}}
+void Configure(bool active,const char *path){Shutdown();enabled=active;if(active && path){std::string name(path);size_t slash=name.find_last_of("/\\");name=(slash==std::string::npos?std::string():name.substr(0,slash+1))+"voxel_gore.log";logFile=fopen(name.c_str(),"w");logLines=0;log("Voxel gore enabled: SP ballistic cosmetics, 1cm, private DX8 draws");
+    // Exit wounds push torn flesh out around the hole: gore.ini [Gore] ExitWoundFlesh (1 default, 0 off).
+    char crown[32];GetPrivateProfileStringA("Gore","ExitWoundFlesh","1",crown,sizeof(crown),path);gore::SetExitCrownScale((float)atof(crown));
+    log("exit wound flesh %.2f",gore::ExitCrownScale());
+    // Bones inside the flesh: gore.ini [Gore] Skeleton (1 default = the anatomical
+    // "Lowpoly Skeleton by 606tom" fitted to each character, 0 = the old rod bones).
+    char skeleton[32];GetPrivateProfileStringA("Gore","Skeleton","1",skeleton,sizeof(skeleton),path);BRVG_SetSkeleton(atoi(skeleton)!=0);
+    log("bones: %s",atoi(skeleton)!=0?"anatomical skeleton (rods for non-standard rigs)":"rods");}}
 void Shutdown(){clearPieces();instances.clear();templates.clear();BRVG_Shutdown();REF_PTR_RELEASE(soakTexture);for(auto &texture:burnTextures)REF_PTR_RELEASE(texture);if(logFile){fclose(logFile);logFile=NULL;}enabled=false;elapsed=0;perf={};perfAge=0;}
 void Clear_Level(){clearPieces();instances.clear();templates.clear();BRVG_Shutdown();elapsed=0;log("level state cleared");if(logFile)fflush(logFile);perf={};perfAge=0;}
 void Tick(float dt)

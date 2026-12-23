@@ -91,7 +91,7 @@ Use the **x86 Native Tools Command Prompt** (or `vcvarsall.bat x86`) and the **N
 generator:
 
 ```bash
-cmake -S Code/RenegadeVR -B Code/RenegadeVR/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRVR_OPENXR_SDK_DIR="<REALRTCW_DIR>/sof2-vr-proxy/OpenXR-SDK-release-1.1.63"
+cmake -S Code/RenegadeVR -B Code/RenegadeVR/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRVR_OPENXR_SDK_DIR="<OpenXR-SDK source tree>"
 ```
 
 ```bash
@@ -144,8 +144,7 @@ them first if that happens. This is not caused by the VR change.
 
 ## Install and run
 
-1. Use a **clean 1.037 Renegade install**, not the Tiberian Technologies-patched one
-   in `<RENEGADE_DIR>\Renegade`.
+1. Use a **clean 1.037 Renegade install**, not a Tiberian Technologies-patched one.
 2. Copy `Renegade.exe` (from `Run/`), `RenegadeVR.dll`, `openxr_loader.dll`, and
    optionally `renegade_vr.ini` into the game folder.
 3. Start your OpenXR runtime (Meta Horizon Link or SteamVR), put the headset on.

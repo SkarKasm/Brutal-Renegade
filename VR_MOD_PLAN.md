@@ -26,12 +26,12 @@ architecture, the roadmap, and the physics-engine evaluation. Everything stated 
 | Modes | Single-player campaign, skirmish, multiplayer C&C mode | MP is server-authoritative; anything physical added must stay client-side cosmetic or be SP-only. |
 | Gore | — | No blood/gib code found in `Combat/*.cpp` (0 matches). Gore is new work. |
 
-**Game install found next to the source:** `<RENEGADE_DIR>\Renegade\` contains Tiberian Technologies
+**Game install found next to the source:** it contains Tiberian Technologies
 (TT) patch files (`tt.vfs`, `ttle.dll`, `scripts.dll`, `Shared.dll`). An exe built from
 this source is a 1.037-era client and will not match a TT-patched install. **Use a
 separate, clean 1.037 copy of the game for testing** (see §5).
 
-### Brutally Real RTCW (`<REALRTCW_DIR>`)
+### Brutally Real RTCW (local project folder)
 
 There are three different VR code bodies in that folder. Only one of them is a working
 reference:
@@ -168,7 +168,7 @@ Then build `commando.dsw` → Batch Build → Commando Release.
 6. Recenter hotkey while looking sideways.
 7. Check `renegade_vr.log` next to the exe for runtime name, swapchain sizes, format.
 
-**Hardware on this machine (from `<REALRTCW_DIR>\openxr_session_probe.log` and
+**Hardware on this machine (from the RealRTCW project's `openxr_session_probe.log` and
 registry):** NVIDIA RTX 3060, Meta Horizon OpenXR runtime with both
 `oculus_openxr_64.json` and `oculus_openxr_32.json` registered.
 

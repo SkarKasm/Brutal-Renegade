@@ -451,7 +451,9 @@ CollisionReactionType BulletDataClass::Bullet_Collision_Occurred( const Collisio
 		if ( (float)AmmoDefinition->Damage < 0.0f ) {
 			allow_decals = false;
 		}
-		SurfaceEffectsManager::Apply_Effect( event.CollisionResult->SurfaceType, my_type, surface_tm, event.OtherObj, Get_Owner(), allow_decals );
+		// On soldiers the gore's own blood spurts replace the stock flesh-hit puffs; the sound stays.
+		bool allow_emitters = !( other != NULL && other->As_SoldierGameObj() != NULL && GoreManager::Replaces_Hit_Effects() );
+		SurfaceEffectsManager::Apply_Effect( event.CollisionResult->SurfaceType, my_type, surface_tm, event.OtherObj, Get_Owner(), allow_decals, allow_emitters );
 	}
 
 	return return_value;

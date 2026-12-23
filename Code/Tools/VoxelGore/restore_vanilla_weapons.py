@@ -10,9 +10,10 @@ import hashlib
 import json
 import shutil
 
-ROOT = Path(r'<RENEGADE_DIR>')
-TOOLS = ROOT / 'RenegadeVR Tools'
-TEST = ROOT / 'RenegadeVR Test'
+from local_paths import local_path
+
+TOOLS = local_path('TOOLS_DIR')
+TEST = local_path('TEST_DIR')
 DATA = TEST / 'Data'
 
 

@@ -12,6 +12,7 @@
 #pragma once
 #include <stdint.h>
 #include <vector>
+#include <unordered_map>
 #include <math.h>
 
 namespace gore {
@@ -33,13 +34,20 @@ struct Body {                       // input: bind-pose skin
 
 // Cell states. EMPTY outside the body, SOLID flesh, BONE inside a bone,
 // CARVED removed by a wound (kept distinct from EMPTY so the wound surface
-// and the skin mask know where wounds are).
-enum : uint8_t { EMPTY = 0, SOLID = 1, BONE = 2, CARVED = 3 };
+// and the skin mask know where wounds are), EVERTED torn flesh pushed out past
+// the skin around an exit wound (filled; drawn with the wound flesh).
+enum : uint8_t { EMPTY = 0, SOLID = 1, BONE = 2, CARVED = 3, EVERTED = 4 };
 
 struct Wound {
     V3 entry, dir; float rIn, rOut, length; bool exited;
     int cellsRemoved, boneCellsHit;
+    int evertedCells;               // torn flesh pushed out around the exit
+    V3 exitPoint;                   // where the shot left the body (exited only)
 };
+
+// How much torn flesh exit wounds push out (1 = default, 0 = plain exit holes), for every body.
+void SetExitCrownScale(float scale);
+float ExitCrownScale();
 
 struct Piece {                      // a connected component of the remaining body
     int cells; V3 centroid; V3 bmin, bmax;
@@ -71,8 +79,17 @@ public:
     // radius grows from rIn at entry to rOut at exit.
     // A 256-entry bone mask limits the carve to the first passage through
     // the selected limb. Unmasked callers keep the original penetration.
+    // A through-and-through shot also pushes torn flesh out around its exit
+    // (EVERTED cells, see evert()); evertScale 0 turns that off, a negative
+    // value uses ExitCrownScale().
     Wound carve(V3 entry, V3 dir, float rIn, float rOut, float energy,
-                const uint8_t* boneMask = nullptr);
+                const uint8_t* boneMask = nullptr, float evertScale = -1.0f);
+
+    // The exit crown: jagged petals of flesh standing out of the skin around an
+    // exit hole of radius rOut at exitPoint, leaving the hole open. Grows only
+    // from SOLID/BONE skin near the exit (of bones the mask allows), as a layer
+    // up to ~2-4 cells high, tallest at the rim. Returns the cells added.
+    int evert(V3 exitPoint, V3 dir, float rOut, float scale, const uint8_t* boneMask = nullptr);
 
     // Remove a labelled component (a severed piece) from this body. Its cells
     // become CARVED, so the skin mask hides the body's skin where it was.
@@ -107,11 +124,28 @@ public:
     inline int id(int x, int y, int z) const { return (z * ny + y) * nx + x; }
     inline bool in(int x, int y, int z) const { return x >= 0 && y >= 0 && z >= 0 && x < nx && y < ny && z < nz; }
     inline V3 centre(int x, int y, int z) const { return origin + V3{(x + 0.5f) * cell, (y + 0.5f) * cell, (z + 0.5f) * cell}; }
-    inline bool filled(int i) const { return state[i] == SOLID || state[i] == BONE; }
-    uint8_t boneAt(int i) const { return (layout_ ? layout_->boneOf : boneOf)[i]; }
-    uint8_t depthAt(int i) const { return (layout_ ? layout_->depth : depth)[i]; }
+    inline bool filled(int i) const { return state[i] == SOLID || state[i] == BONE || state[i] == EVERTED; }
+    // Everted cells sit where the template has no body, so they carry the bone
+    // of the skin they grew from (skinning) and lie at the surface (depth 0).
+    uint8_t boneAt(int i) const {
+        if (!everted_.empty() && state[i] == EVERTED) {
+            auto it = everted_.find(i);
+            if (it != everted_.end()) return it->second;
+        }
+        return (layout_ ? layout_->boneOf : boneOf)[i];
+    }
+    uint8_t depthAt(int i) const {
+        if (!everted_.empty() && state[i] == EVERTED) return 0;
+        return (layout_ ? layout_->depth : depth)[i];
+    }
+    // Everted cells and their bones, kept by hosts that compact the grid.
+    const std::unordered_map<int, uint8_t>& everted() const { return everted_; }
+    std::unordered_map<int, uint8_t> takeEverted() { std::unordered_map<int, uint8_t> e; e.swap(everted_); return e; }
+    void restoreEverted(const std::unordered_map<int, uint8_t>& cells);
 private:
     const VoxelBody* layout_ = nullptr;
+    std::unordered_map<int, uint8_t> everted_;
+    void forgetEverted(int i) { if (!everted_.empty()) everted_.erase(i); }
     std::vector<int> label_;
     void computeDepth();
 };

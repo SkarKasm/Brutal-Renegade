@@ -1,6 +1,5 @@
 @echo off
-call "<VISUAL_STUDIO>\VC\Auxiliary\Build\vcvarsall.bat" x86 >nul || exit /b 1
-set "PATH=<VISUAL_STUDIO>\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;<VISUAL_STUDIO>\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;%PATH%"
-cmake -S "%~dp0..\.." -B "<RENEGADE_DIR>\RenegadeVR Tools\build-renegade" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBR_BUILD_VOXEL_GORE_TOOLS=ON || exit /b 1
-cmake --build "<RENEGADE_DIR>\RenegadeVR Tools\build-renegade" --target voxel_engine_parity --parallel 4 || exit /b 1
-"<RENEGADE_DIR>\RenegadeVR Tools\build-renegade\bin\voxel_engine_parity.exe" "%~dp0output\input\body.w3d" "%~dp0output\input\hierarchy.w3d" "%~dp0output\engine_parity.txt" || exit /b 1
+call "%~dp0..\local-paths.cmd" || exit /b 1
+cmake -S "%~dp0..\.." -B "%VOXEL_BUILD_DIR%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBR_BUILD_VOXEL_GORE_TOOLS=ON || exit /b 1
+cmake --build "%VOXEL_BUILD_DIR%" --target voxel_engine_parity --parallel 4 || exit /b 1
+"%VOXEL_BUILD_DIR%\bin\voxel_engine_parity.exe" "%~dp0output\input\body.w3d" "%~dp0output\input\hierarchy.w3d" "%~dp0output\engine_parity.txt" || exit /b 1

@@ -1064,7 +1064,8 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 			V3 n = gore::norm( Dir( delta[bone], f.nrm[i] ) );
 			memcpy( &b->fxyz[i * 3], &p, sizeof( float ) * 3 );
 			memcpy( &b->fnrm[i * 3], &n, sizeof( float ) * 3 );
-			// raw and bloody: a thin pink-red layer under the skin, dark red muscle deeper; bone
+			// raw and bloody, the crimson of the blood pools: brighter where fresh blood wets the
+			// opening, darker in the depth of the wound; bone
 			float tint[3];
 			if ( m->head && f.depthCm[i] != 255 && f.depthCm[i] >= 3 ) {
 				tint[0] = 0.43f; tint[1] = 0.24f; tint[2] = 0.25f;     // blood-stained brains
@@ -1074,9 +1075,9 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 				float t = f.depthCm[i] / 2.0f, deep = f.depthCm[i] / 8.0f;
 				t = t > 1 ? 1 : t;
 				deep = deep > 1 ? 1 : deep;
-				tint[0] = 0.46f - 0.17f * t - 0.10f * deep;
-				tint[1] = 0.095f - 0.052f * t - 0.016f * deep;
-				tint[2] = 0.12f - 0.06f * t - 0.018f * deep;
+				tint[0] = 0.40f - 0.15f * t - 0.08f * deep;
+				tint[1] = 0.028f - 0.016f * t - 0.004f * deep;
+				tint[2] = 0.024f - 0.012f * t - 0.004f * deep;
 			}
 			float lit = gore::dot( n, L );
 			lit = lit < 0 ? 0 : lit;

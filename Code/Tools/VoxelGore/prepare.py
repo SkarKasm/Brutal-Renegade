@@ -76,8 +76,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--data', type=Path, required=True)
     ap.add_argument('--model', default='c_nod_mg_l0.w3d')
-    ap.add_argument('--vcvars', type=Path, default=Path('<VISUAL_STUDIO>/VC/Auxiliary/Build/vcvarsall.bat'))
+    ap.add_argument('--vcvars', type=Path, help='default: VCVARSALL in local-paths.cfg')
     args = ap.parse_args()
+    if args.vcvars is None:
+        from local_paths import local_path
+        args.vcvars = local_path('VCVARSALL')
     if Path(args.model).name != args.model:
         ap.error('--model must be an asset basename')
     build = HERE / 'build'

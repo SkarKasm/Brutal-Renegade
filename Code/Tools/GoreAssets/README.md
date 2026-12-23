@@ -81,14 +81,14 @@ py -3 -m pip install pillow
 ```
 
 ```bash
-py -3 "Code/Tools/GoreAssets/convert_sof2_gore.py" --sof2 "<REALRTCW_DIR>/Soldier of Fortune 2/base" --out "<clean Renegade install>/Data"
+py -3 "Code/Tools/GoreAssets/convert_sof2_gore.py" --sof2 "<SoF2 install>/base" --out "<clean Renegade install>/Data"
 ```
 
 Then copy `Code/Tools/GoreAssets/gore.ini` next to `Renegade.exe`.
 
-**Run on 2026-10-17** against `<REALRTCW_DIR>\Soldier of Fortune 2\base`. It wrote 36
+**Run on 2026-10-17** against an owned SoF2 install. It wrote 36
 files (21 meshes, 14 textures and a manifest) to
-`<RENEGADE_DIR>\RenegadeVR Staging\Data`, with nothing missing. A separate
+a staging install's `Data` folder, with nothing missing. A separate
 checker then walked every `.w3d` chunk tree. All chunk sizes, vertex, triangle and UV
 counts are consistent, every referenced texture exists, and the mesh names match the file
 names. It also rendered front, side and top previews. From those:

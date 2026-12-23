@@ -32,6 +32,12 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")		# /MT l
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 set(RENEGADE_CODE "${CMAKE_CURRENT_SOURCE_DIR}")
+
+# Keep this PC's folders out of the binaries: __FILE__ becomes relative to Code/, and the
+# executables name their PDB without its folder (keep the PDB beside the EXE).
+file(TO_NATIVE_PATH "${RENEGADE_CODE}" RENEGADE_CODE_NATIVE)
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/d1trimfile:${RENEGADE_CODE_NATIVE}>")
+add_link_options("/PDBALTPATH:%_PDB%")
 set(PORT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Port")
 set(RENEGADE_GAME_DIR "" CACHE PATH "A Renegade install (for Mss32.dll / binkw32.dll import libraries)")
 
@@ -76,7 +82,8 @@ endforeach()
 # Shared CPU implementation and the native per-instance DX8 bridge. Kept out of
 # legacy compiler modes; only these new translation units require C++17.
 add_library(renegade_voxel STATIC VoxelGore/renegade_voxel.cpp
-    VoxelGore/voxel_draw.cpp VoxelGore/gore/gorecore.cpp)
+    VoxelGore/voxel_draw.cpp VoxelGore/gore/gorecore.cpp
+    VoxelGore/gore/lowpoly_skeleton.cpp)
 target_compile_features(renegade_voxel PRIVATE cxx_std_17)
 target_compile_options(renegade_voxel PRIVATE /EHsc /W3)
 target_sources(ww3d2 PRIVATE ww3d2/voxel_skin.cpp)
@@ -84,15 +91,18 @@ set_source_files_properties(ww3d2/voxel_skin.cpp PROPERTIES COMPILE_OPTIONS "/st
 target_link_libraries(ww3d2 PUBLIC renegade_voxel)
 
 # Optional shared character physics; independent of headset rendering.
+# Death ragdolls run on HitReact (Code/HitReact). ActiveRagdoll supplies the Jolt tree (br_jolt)
+# and keeps the older bridge for its own offline checks; the game no longer links that bridge.
 option(BR_JOLT_RAGDOLLS "Build experimental Jolt character ragdolls" OFF)
 if(BR_JOLT_RAGDOLLS)
     set(BR_BUILD_RAGDOLL_CHECK OFF CACHE BOOL "Build the offline ragdoll checks")
     add_subdirectory(ActiveRagdoll)
+    add_subdirectory(HitReact)
     target_sources(combat PRIVATE Combat/ragdollmanager.cpp)
     target_compile_definitions(combat PUBLIC BR_JOLT_RAGDOLLS)
     set_source_files_properties(Combat/ragdollmanager.cpp PROPERTIES
         COMPILE_OPTIONS "/std:c++17;/Zc:forScope")
-    target_link_libraries(combat PUBLIC br_active_ragdoll)
+    target_link_libraries(combat PUBLIC br_hitreact)
     add_executable(ragdoll_engine_check EXCLUDE_FROM_ALL ActiveRagdoll/tests/engine_binding_check.cpp
         Tools/VoxelGore/headless_audio_stubs.cpp)
     renegade_target(ragdoll_engine_check)
