@@ -2,11 +2,11 @@
 
 A Windows modification for **Command & Conquer: Renegade**, with flatscreen and OpenXR VR play, voxel wounds, progressive blood soaking, and expanded tactical controls.
 
-The current public build is **Alpha V0.052**. A working, owned copy of Renegade supplies the original game data and runtime libraries.
+The current public build is **Alpha V0.058**. A working, owned copy of Renegade supplies the original game data and runtime libraries.
 
 ## Download and install
 
-Download the playable ZIP from this repository's Releases page.
+**[Download Alpha V0.058](https://github.com/SkarKasm/Brutal-Renegade/releases/tag/alpha-v0.058)** · [What's new](download/CHANGES_V0.058.md) · All builds are on the [Releases page](https://github.com/SkarKasm/Brutal-Renegade/releases).
 
 1. Make a separate copy of a working Renegade installation.
 2. Extract the release ZIP and copy everything **inside Game** beside Renegade.exe. Merge the Data folder and accept the supplied replacements.
@@ -58,7 +58,7 @@ cmake --build build
 
 Build the OpenXR bridge separately from Code/RenegadeVR. RVR_OPENXR_SDK_DIR selects a local Khronos OpenXR SDK checkout. See [Code/RenegadeVR/CMakeLists.txt](Code/RenegadeVR/CMakeLists.txt) for the x86 configuration.
 
-The matching release source archive and executable build ledger accompany Alpha V0.052. The version counts distinct retained deployed executable builds.
+The matching release source archive and executable build ledger accompany Alpha V0.058. The version counts distinct retained deployed executable builds.
 
 ## Support development
 

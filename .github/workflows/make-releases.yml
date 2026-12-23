@@ -1,0 +1,72 @@
+# Makes a GitHub release for every version in download/ that doesn't have one yet,
+# the same way Brutally RealRTCW VR publishes its builds.
+#
+# To publish a version (V0.058 here), put these in download/ and push to main:
+#   Brutal_Renegade_Alpha_V0.058.zip.001, .002, ...   the player zip, split into parts
+#                                                      under 100 MB (GitHub's file limit)
+#   Brutal_Renegade_Alpha_V0.058.zip.sha256            its SHA-256 (the parts are checked
+#                                                      against it once joined)
+#   Brutal_Renegade_Alpha_V0.058_Source.zip            optional: matching source snapshot
+#   BUILD-HISTORY_V0.058.json                          optional: the executable build ledger
+#   CHANGES_V0.058.md                                  the release notes
+# This makes the release "alpha-v0.058" with the notes as its text and the files
+# attached, and marks the newest version as Latest. A version is only released once its
+# notes are there and its parts are complete. You can also run it by hand: Actions tab,
+# "Make releases", Run workflow.
+name: Make releases
+
+on:
+  push:
+    branches: [main]
+    paths: ['download/**', '.github/workflows/make-releases.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: releases
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - name: Create missing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          versions=$(ls download/CHANGES_V*.md 2>/dev/null | sed -E 's/.*CHANGES_V([0-9.]+)\.md/\1/' | sort -t. -k1,1n -k2,2n) || true
+          [ -n "$versions" ] || { echo "nothing to release"; exit 0; }
+          newest=$(echo "$versions" | tail -n 1)
+          mkdir -p out
+          for v in $versions; do
+            tag="alpha-v$v"
+            if gh release view "$tag" >/dev/null 2>&1; then echo "$tag already released"; continue; fi
+            base="download/Brutal_Renegade_Alpha_V$v"
+            parts=( "$base".zip.[0-9][0-9][0-9] )
+            if [ ${#parts[@]} -eq 0 ] || [ ! -f "$base.zip.sha256" ]; then echo "$tag: parts or sha256 missing, skipped"; continue; fi
+            zip="out/Brutal.Renegade.Alpha.V$v.zip"
+            cat "${parts[@]}" > "$zip"
+            want=$(cut -d' ' -f1 "$base.zip.sha256" | tr -d '\r')
+            have=$(sha256sum "$zip" | cut -d' ' -f1)
+            if [ "$want" != "$have" ]; then echo "$tag: joined zip does not match its sha256 yet (parts still uploading?), skipped"; continue; fi
+            echo "$have  Brutal Renegade Alpha V$v.zip" > "$zip.sha256"
+            files=( "$zip" "$zip.sha256" )
+            if [ -f "${base}_Source.zip" ]; then
+              cp "${base}_Source.zip" "out/Brutal.Renegade.Alpha.V$v.-.Source.zip"
+              (cd out && sha256sum "Brutal.Renegade.Alpha.V$v.-.Source.zip" | sed "s/Brutal.Renegade.Alpha.V$v.-.Source.zip/Brutal Renegade Alpha V$v - Source.zip/" > "Brutal.Renegade.Alpha.V$v.-.Source.zip.sha256")
+              files+=( "out/Brutal.Renegade.Alpha.V$v.-.Source.zip" "out/Brutal.Renegade.Alpha.V$v.-.Source.zip.sha256" )
+            fi
+            if [ -f "download/BUILD-HISTORY_V$v.json" ]; then cp "download/BUILD-HISTORY_V$v.json" out/BUILD-HISTORY.json; files+=( out/BUILD-HISTORY.json ); fi
+            latest=false; [ "$v" = "$newest" ] && latest=true
+            echo "Releasing $tag (latest: $latest)"
+            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --title "Brutal Renegade Alpha V$v" \
+              --notes-file "download/CHANGES_V$v.md" --latest=$latest
+            rm -f out/*
+          done

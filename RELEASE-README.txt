@@ -1,4 +1,4 @@
-Brutal Renegade Alpha V0.052 | 17 November 2026
+Brutal Renegade Alpha V0.058 | 14 December 2026
 Windows x86 mod overlay | Flatscreen and OpenXR
 
 1. Make a copy of a working Command & Conquer: Renegade installation.
@@ -22,6 +22,12 @@ Use the former LAN entry for the experimental offline Command & Conquer mode.
 F6 toggles tactical view. WASD pans, the scroll wheel zooms, drag selects,
 and right-click orders selected units.
 
+New in V0.058: soldiers die with physics reactions by hit location (HitReact
+on Jolt Physics, settings in ragdoll.ini), exit wounds push torn flesh out,
+hits spray dark blood that lands as splats, and the gore has a real skeleton
+("Lowpoly Skeleton by 606tom") fitted inside each soldier. In gore.ini,
+Skeleton=0 brings back the old simple bones.
+
 The build includes vanilla weapons, voxel wounds, blood soaking, blast and
 fire effects, and geometry and texture upgrades. This package uses original
 procedural blood sprites and decals. The private SoF2 assets are omitted.
@@ -30,6 +36,6 @@ RenHD is not required for this alpha. Map Studio is a separate prototype.
 Online multiplayer has not been validated. For headset timing diagnostics,
 set FrameTiming=1 under [VR] in renegade_vr.ini. The CSV appears beside the exe.
 
-052 counts distinct deployed executable builds across retained backups and
+058 counts distinct deployed executable builds across retained backups and
 prior release archives. The matching engine source and build history accompany
 the player ZIP. This is an independent modification. See LICENSES.
